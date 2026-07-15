@@ -8,7 +8,15 @@ speedups = []
 
 for num_threads in range(2, 17):
     result = subprocess.run(
-        ["./mandelbrot", "--threads", str(num_threads)],
+        # I5 12600kf : all tasks run on the P cores.
+        [ 
+            # "taskset",
+            # "-c",
+            # "0-11",
+            "./mandelbrot",
+            "--threads",
+            str(num_threads),
+        ],
         capture_output=True,
         text=True,
         check=True,
