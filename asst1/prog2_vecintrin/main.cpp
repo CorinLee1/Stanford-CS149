@@ -310,9 +310,20 @@ float arraySumVector(float* values, int N) {
     _cs149_vadd_float(sumVec, sumVec, curFloats, curMask);
   }
 
-  auto sum = std::make_unique<float>(VECTOR_WIDTH);
-  __cs149_mask allOneMask = _cs149_init_ones();
-  _cs149_vstore_float(sum.get(), sumVec, allOneMask);
+  // auto sum = std::make_unique<float>(VECTOR_WIDTH);
+  // __cs149_mask allOneMask = _cs149_init_ones();
+  // _cs149_vstore_float(sum.get(), sumVec, allOneMask);
 
-  return arraySumSerial(sum.get(), VECTOR_WIDTH);
+  // return arraySumSerial(sum.get(), VECTOR_WIDTH);
+
+  for (int count = 1; count < VECTOR_WIDTH; count *= 2) {
+    __cs149_vec_float sumResult = _cs149_vset_float(0.0f);
+    _cs149_hadd_float(sumResult, sumVec);
+    _cs149_interleave_float(sumVec, sumResult);
+  }
+
+  float sum = 0.0f;
+  __cs149_mask getFirstMask = _cs149_init_ones(1);
+  _cs149_vstore_float(&sum, sumVec, getFirstMask);
+  return sum;
 }
