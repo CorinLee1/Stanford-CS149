@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <memory>
 
 #include "CS149intrin.h"
 #include "logger.h"
@@ -300,13 +301,18 @@ float arraySumSerial(float* values, int N) {
 // You can assume N is a multiple of VECTOR_WIDTH
 // You can assume VECTOR_WIDTH is a power of 2
 float arraySumVector(float* values, int N) {
-  //
-  // CS149 STUDENTS TODO: Implement your vectorized version of arraySumSerial
-  // here
-  //
+  __cs149_vec_float sumVec = _cs149_vset_float(0.0f);
 
   for (int i = 0; i < N; i += VECTOR_WIDTH) {
+    __cs149_mask curMask = _cs149_init_ones(std::min(N - i, VECTOR_WIDTH));
+    __cs149_vec_float curFloats;
+    _cs149_vload_float(curFloats, values + i, curMask);
+    _cs149_vadd_float(sumVec, sumVec, curFloats, curMask);
   }
 
-  return 0.0;
+  auto sum = std::make_unique<float>(VECTOR_WIDTH);
+  __cs149_mask allOneMask = _cs149_init_ones();
+  _cs149_vstore_float(sum.get(), sumVec, allOneMask);
+
+  return arraySumSerial(sum.get(), VECTOR_WIDTH);
 }
