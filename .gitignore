@@ -2,3 +2,5 @@
 *.ppm
 asst1/prog1_mandelbrot_threads/objs
 asst1/prog1_mandelbrot_threads/mandelbrot
+asst1/prog1_mandelbrot_threads/mandelbrot-serial.ppm
+asst1/prog1_mandelbrot_threads/mandelbrot-thread.ppm
