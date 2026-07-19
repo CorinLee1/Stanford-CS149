@@ -15,13 +15,13 @@
 using namespace std;
 
 // Main compute functions
-extern void kMeansThread(double* data, double* clusterCentroids,
+extern void kMeansSerial(double* data, double* clusterCentroids,
                          int* clusterAssignments, int M, int N, int K,
                          double epsilon);
 
-extern void kMeansThread2(double* data, double* clusterCentroids,
-                          int* clusterAssignments, int M, int N, int K,
-                          double epsilon);
+extern void kMeansParallel(int threadCount, double* data,
+                           double* clusterCentroids, int* clusterAssignments,
+                           int M, int N, int K, double epsilon);
 
 extern double dist(double* x, double* y, int nDim);
 
@@ -103,13 +103,10 @@ int main() {
   logToFile("./start.log", SAMPLE_RATE, data, clusterAssignments,
             clusterCentroids, M, N, K);
 
-  // double startTime = CycleTimer::currentSeconds();
-  // kMeansThread(data, clusterCentroids, clusterAssignments, M, N, K, epsilon);
-  // double endTime = CycleTimer::currentSeconds();
-  // printf("[kMeansThread Time]: %.3f ms\n", (endTime - startTime) * 1000);
-
   double startTime = CycleTimer::currentSeconds();
-  kMeansThread2(data, clusterCentroids, clusterAssignments, M, N, K, epsilon);
+  // kMeansSerial(data, clusterCentroids, clusterAssignments, M, N, K, epsilon);
+  kMeansParallel(12, data, clusterCentroids, clusterAssignments, M, N, K,
+                 epsilon);
   double endTime = CycleTimer::currentSeconds();
   printf("[kMeansThread Time]: %.3f ms\n", (endTime - startTime) * 1000);
 

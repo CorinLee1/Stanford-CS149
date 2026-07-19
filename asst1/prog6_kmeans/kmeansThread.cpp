@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -13,7 +14,6 @@ using namespace std;
 typedef struct {
   // Control work assignments
   int start, end;
-  int pointsStart, pointsEnd;
 
   // Shared by all functions
   double* data;
@@ -89,33 +89,39 @@ void computeAssignments(WorkerArgs* const args) {
   delete[] minDist;
 }
 
-void computeAssignments2(WorkerArgs* const args, int threadId) {
-  double startTime = CycleTimer::currentSeconds();
-  double* minDist = new double[args->M];
-
-  // Initialize arrays
-  for (int m = args->pointsStart; m < args->pointsEnd; m++) {
-    minDist[m] = 1e30;
-    args->clusterAssignments[m] = -1;
-  }
-
-  // Assign datapoints to closest centroids
-  for (int k = args->start; k < args->end; k++) {
-    for (int m = args->pointsStart; m < args->pointsEnd; m++) {
-      double d = dist(&args->data[m * args->N],
-                      &args->clusterCentroids[k * args->N], args->N);
-      if (d < minDist[m]) {
-        minDist[m] = d;
-        args->clusterAssignments[m] = k;
+void computeMinDist(WorkerArgs* const args, std::atomic<int>& computeStart,
+                    int span) {
+  while (true) {
+    auto start = computeStart.fetch_add(span);
+    if (start >= args->M) break;
+    auto end = std::min(start + span, args->M);
+    for (int m = start; m < end; m++) {
+      double minDist = 1e30;
+      args->clusterAssignments[m] = -1;
+      for (int k = args->start; k < args->end; k++) {
+        double d = dist(&args->data[m * args->N],
+                        &args->clusterCentroids[k * args->N], args->N);
+        if (d < minDist) {
+          minDist = d;
+          args->clusterAssignments[m] = k;
+        }
       }
     }
   }
+}
 
-  delete[] minDist;
-
-  double endTime = CycleTimer::currentSeconds();
-  double costTime = endTime - startTime;
-  printf("ThreadId %d cost %.3f ms.\n", threadId, costTime * 1000);
+void computeAssignmentsParallel(WorkerArgs* const args, int threadCount) {
+  // Assign datapoints to closest centroids
+  int span = 1024;
+  std::atomic<int> computeStart = 0;
+  std::vector<std::thread> workers(threadCount - 1);
+  for (auto& worker : workers) {
+    worker = std::thread(computeMinDist, args, std::ref(computeStart), span);
+  }
+  computeMinDist(args, std::ref(computeStart), span);
+  for (int i = 1; i < threadCount; ++i) {
+    workers[i - 1].join();
+  }
 }
 
 /**
@@ -199,7 +205,7 @@ void computeCost(WorkerArgs* const args) {
  * @param epsilon The algorithm is said to have converged when
  *     |currCost[i] - prevCost[i]| < epsilon for all i where i = 0, 1, ..., K-1
  */
-void kMeansThread(double* data, double* clusterCentroids,
+void kMeansSerial(double* data, double* clusterCentroids,
                   int* clusterAssignments, int M, int N, int K,
                   double epsilon) {
   // Used to track convergence
@@ -264,8 +270,30 @@ void kMeansThread(double* data, double* clusterCentroids,
   delete[] prevCost;
 }
 
-void kMeans(std::vector<WorkerArgs>& argsVec, int threadsNum, double* prevCost,
-            double* currCost, int K, double epsilon) {
+void kMeansParallel(int threadCount, double* data, double* clusterCentroids,
+                    int* clusterAssignments, int M, int N, int K,
+                    double epsilon) {
+  // Used to track convergence
+  double* prevCost = new double[K];
+  double* currCost = new double[K];
+
+  // The WorkerArgs array is used to pass inputs to and return output from
+  // functions.
+  WorkerArgs args;
+  args.data = data;
+  args.clusterCentroids = clusterCentroids;
+  args.clusterAssignments = clusterAssignments;
+  args.currCost = currCost;
+  args.M = M;
+  args.N = N;
+  args.K = K;
+
+  // Initialize arrays to track cost
+  for (int k = 0; k < K; k++) {
+    prevCost[k] = 1e30;
+    currCost[k] = 0.0;
+  }
+
   double startTime1, startTime2, startTime3, endTime1, endTime2, endTime3;
   double costTime1 = 0.0;
   double costTime2 = 0.0;
@@ -279,36 +307,21 @@ void kMeans(std::vector<WorkerArgs>& argsVec, int threadsNum, double* prevCost,
     }
 
     // Setup args struct
-    for (int i = 0; i < threadsNum; ++i) {
-      argsVec[i].start = 0;
-      argsVec[i].end = K;
-    }
+    args.start = 0;
+    args.end = K;
 
-    {
-      startTime1 = CycleTimer::currentSeconds();
-      auto workers = std::vector<std::thread>(threadsNum - 1);
-      // threadId: 1 ~ threadNum-1
-      for (int i = 0; i < threadsNum - 1; ++i) {
-        workers[i] = std::thread(computeAssignments2, &argsVec[i + 1], i + 1);
-      }
-
-      // threadId: 0
-      computeAssignments2(&argsVec[0], 0);
-      for (int i = 0; i < threadsNum - 1; ++i) {
-        workers[i].join();
-      }
-      endTime1 = CycleTimer::currentSeconds();
-      costTime1 += endTime1 - startTime1;
-    }
-    printf("-------------------\n");
+    startTime1 = CycleTimer::currentSeconds();
+    computeAssignmentsParallel(&args, threadCount);
+    endTime1 = CycleTimer::currentSeconds();
+    costTime1 += endTime1 - startTime1;
 
     startTime2 = CycleTimer::currentSeconds();
-    computeCentroids(&argsVec[0]);
+    computeCentroids(&args);
     endTime2 = CycleTimer::currentSeconds();
     costTime2 += endTime2 - startTime2;
 
     startTime3 = CycleTimer::currentSeconds();
-    computeCost(&argsVec[0]);
+    computeCost(&args);
     endTime3 = CycleTimer::currentSeconds();
     costTime3 += endTime3 - startTime3;
 
@@ -318,50 +331,6 @@ void kMeans(std::vector<WorkerArgs>& argsVec, int threadsNum, double* prevCost,
 
   printf("[computeCentroids Time]: %.3f ms\n", costTime2 * 1000);
   printf("[computeCost Time]: %.3f ms\n", costTime3 * 1000);
-}
-
-void kMeansThread2(double* data, double* clusterCentroids,
-                   int* clusterAssignments, int M, int N, int K,
-                   double epsilon) {
-  // Used to track convergence
-  double* prevCost = new double[K];
-  double* currCost = new double[K];
-
-  // The WorkerArgs array is used to pass inputs to and return output from
-  // functions.
-
-  int threadsNum = 6;
-  int pointsPerThread = M / threadsNum;
-  int extraPoints = M % threadsNum;
-  auto argsVec = std::vector<WorkerArgs>(threadsNum);
-
-  int nextPointsStart = 0;
-  for (int i = 0; i < threadsNum; ++i) {
-    WorkerArgs args;
-    args.data = data;
-    args.clusterCentroids = clusterCentroids;
-    args.clusterAssignments = clusterAssignments;
-    args.currCost = currCost;
-    args.M = M;
-    args.N = N;
-    args.K = K;
-
-    args.pointsStart = nextPointsStart;
-    args.pointsEnd = args.pointsStart + pointsPerThread;
-    args.pointsEnd += (i < extraPoints ? 1 : 0);
-    nextPointsStart = args.pointsEnd;
-
-    argsVec[i] = args;
-  }
-
-  // Initialize arrays to track cost
-  for (int k = 0; k < K; k++) {
-    prevCost[k] = 1e30;
-    currCost[k] = 0.0;
-  }
-
-  kMeans(argsVec, threadsNum, prevCost, currCost, K, epsilon);
-
   delete[] currCost;
   delete[] prevCost;
 }
